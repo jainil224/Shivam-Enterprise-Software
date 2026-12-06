@@ -557,7 +557,7 @@ export class ProductionBookRepository {
         { bookName: { contains: term, mode: 'insensitive' } },
       ];
     }
-    return prisma.productionBook.findMany({
+    const books = await prisma.productionBook.findMany({
       where,
       orderBy: [{ prefix: 'asc' }],
       include: {
@@ -565,6 +565,58 @@ export class ProductionBookRepository {
           select: { yearName: true, isLocked: true },
         },
       },
+    });
+    if (books.length === 0) return [];
+
+    const activeReceives = await prisma.productionReceive.findMany({
+      where: {
+        companyId,
+        financialYearId,
+        productionBookId: { in: books.map((b) => b.id) },
+        status: { not: 'CANCELLED' },
+      },
+      select: {
+        id: true,
+        productionBookId: true,
+        _count: { select: { items: true } },
+      },
+    });
+    const receiveIds = activeReceives.map((r) => r.id);
+    const itemAgg = receiveIds.length > 0
+      ? await prisma.productionReceiveItem.groupBy({
+          by: ['productionReceiveId'],
+          where: { productionReceiveId: { in: receiveIds } },
+          _sum: { netWeight: true },
+          _count: { _all: true },
+        })
+      : [];
+    const itemByReceive = new Map(itemAgg.map((r) => [r.productionReceiveId, r]));
+
+    const byBook = new Map<string, { challanCount: number; cartonCount: number; netWeight: number }>();
+    for (const r of activeReceives) {
+      const agg = byBook.get(r.productionBookId) || { challanCount: 0, cartonCount: 0, netWeight: 0 };
+      const item = itemByReceive.get(r.id);
+      agg.challanCount += 1;
+      agg.cartonCount += Number(item?._count?._all ?? r._count.items ?? 0);
+      agg.netWeight += Number(item?._sum?.netWeight || 0);
+      byBook.set(r.productionBookId, agg);
+    }
+
+    return books.map((book: any) => {
+      const t = byBook.get(book.id);
+      const challanCount = Number(t?.challanCount || 0);
+      const cartonCount = Number(t?.cartonCount || 0);
+      const netWeight = Number(t?.netWeight || 0);
+      const opening = Number(book.openingBalance || 0);
+      // Live balance: opening + active carton count (updates on create/edit/cancel)
+      const balance = opening + cartonCount;
+      return {
+        ...book,
+        challanCount,
+        cartonCount,
+        totalNetWeight: netWeight,
+        balance,
+      };
     });
   }
 

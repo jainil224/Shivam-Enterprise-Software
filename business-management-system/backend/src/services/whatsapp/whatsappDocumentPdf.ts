@@ -532,6 +532,7 @@ async function resolveDebitNote(
 /* Production Challan                                                 */
 /* ------------------------------------------------------------------ */
 
+
 async function resolveProductionChallan(
   scope: DocumentPdfScope,
   documentId: string
@@ -664,6 +665,147 @@ async function resolveProductionChallan(
   };
 }
 
+
+async function resolveDeliveryChallan(
+  scope: DocumentPdfScope,
+  documentId: string
+): Promise<BuiltDocumentPdf> {
+  const challan = await prisma.deliveryChallan.findFirst({
+    where: { id: documentId, companyId: scope.companyId, financialYearId: scope.financialYearId },
+    include: {
+      company: true,
+      financialYear: true,
+      party: true,
+      deliveryChallanBook: true,
+      yarnQuality: true,
+      yarnGrade: true,
+      broker: true,
+      sourceProductionReceive: true,
+      items: { orderBy: { rowNumber: 'asc' } },
+    },
+  });
+  if (!challan) {
+    throw new AppError(
+      404,
+      'Delivery challan not found for the active company and financial year.',
+      undefined,
+      'DOCUMENT_NOT_FOUND'
+    );
+  }
+
+  const letterhead = await loadLetterhead(scope);
+  const items = challan.items || [];
+  const rowsPerColumn = Math.max(12, Math.ceil(items.length / 3));
+  const cols = [0, 1, 2].map((c) => items.slice(c * rowsPerColumn, (c + 1) * rowsPerColumn));
+  const totals = items.reduce(
+    (acc: any, item: any) => {
+      acc.cartons += 1;
+      acc.netWeight += Number(item.netWeight || 0);
+      acc.cops += Number(item.cops || 0);
+      return acc;
+    },
+    { cartons: 0, netWeight: 0, cops: 0 }
+  );
+
+  const itemRows: string[][] = [];
+  for (let i = 0; i < rowsPerColumn; i++) {
+    const row: string[] = [];
+    for (let c = 0; c < 3; c++) {
+      const it: any = cols[c][i];
+      const sr = it ? String(c * rowsPerColumn + i + 1) : '';
+      row.push(sr, it ? text(it.cartonNumber) : '', it ? qty(it.netWeight) : '', it ? String(it.cops ?? '') : '');
+    }
+    itemRows.push(row);
+  }
+
+  const colTotals = cols.map((arr) => arr.reduce((acc: any, it: any) => {
+    acc.count += it ? 1 : 0;
+    acc.weight += Number(it?.netWeight || 0);
+    return acc;
+  }, { count: 0, weight: 0 }));
+
+  const blocks: StatementBlock[] = [
+    infoRow([
+      ['Party', text(challan.party?.partyName)],
+      ['Challan Date', toDisplayDate(challan.challanDate)],
+    ]),
+    infoRow([
+      ['Delivery Address', text((challan as any).deliveryAddress || challan.party?.address)],
+      ['Book', text((challan as any).deliveryChallanBook?.bookName)],
+    ]),
+    infoRow([
+      ['Quality', text((challan as any).qualityText || (challan as any).yarnQuality?.qualityName)],
+      ['Grade', text((challan as any).gradeText || (challan as any).yarnGrade?.gradeName)],
+    ]),
+    infoRow([
+      ['Lot No', text(challan.lotNumber)],
+      ['Source PR Challan', text((challan as any).sourceProductionReceive?.challanNumber)],
+    ]),
+    infoRow([
+      ['Vehicle No', text((challan as any).vehicleNumber)],
+      ['LR No / Remark', [text((challan as any).lrNumber), text((challan as any).remark)].filter(Boolean).join(' | ')],
+    ]),
+    { type: 'spacer', height: 4 },
+    {
+      type: 'table',
+      columns: [
+        { text: 'Sr', weight: 0.5, align: 'right' },
+        { text: 'Box No', weight: 1.0, align: 'left' },
+        { text: 'Weight', weight: 1.0, align: 'right' },
+        { text: 'Cheese', weight: 0.8, align: 'right' },
+        { text: 'Sr', weight: 0.5, align: 'right' },
+        { text: 'Box No', weight: 1.0, align: 'left' },
+        { text: 'Weight', weight: 1.0, align: 'right' },
+        { text: 'Cheese', weight: 0.8, align: 'right' },
+        { text: 'Sr', weight: 0.5, align: 'right' },
+        { text: 'Box No', weight: 1.0, align: 'left' },
+        { text: 'Weight', weight: 1.0, align: 'right' },
+        { text: 'Cheese', weight: 0.8, align: 'right' },
+      ],
+      rows: itemRows,
+      emptyText: 'No selected cartons on this delivery challan.',
+      totalRow: [
+        { text: 'Total', weight: 0.5, align: 'left', bold: true },
+        { text: String(colTotals[0].count), weight: 1.0, align: 'center', bold: true },
+        { text: qty(colTotals[0].weight), weight: 1.0, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right', bold: true },
+        { text: '', weight: 0.5, align: 'left', bold: true },
+        { text: String(colTotals[1].count), weight: 1.0, align: 'center', bold: true },
+        { text: qty(colTotals[1].weight), weight: 1.0, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right', bold: true },
+        { text: '', weight: 0.5, align: 'left', bold: true },
+        { text: String(colTotals[2].count), weight: 1.0, align: 'center', bold: true },
+        { text: qty(colTotals[2].weight), weight: 1.0, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right', bold: true },
+      ],
+    },
+    { type: 'spacer', height: 6 },
+    infoRow([
+      ['Total Cartn', String(totals.cartons)],
+      ['Total Weight / Cheese', `${qty(totals.netWeight)} / ${totals.cops}`],
+    ]),
+  ];
+
+  const buffer = render(
+    letterhead,
+    'DELIVERY CHALLAN',
+    text(challan.challanNumber),
+    'Challan Date: ' + toDisplayDate(challan.challanDate),
+    blocks,
+    'landscape'
+  );
+
+  return {
+    documentType: 'DELIVERY_CHALLAN',
+    documentId: challan.id,
+    documentNumber: text(challan.challanNumber),
+    partyId: challan.partyId,
+    partyName: challan.party ? text(challan.party.partyName) : null,
+    fileName: safeFileName('Delivery_Challan_' + text(challan.challanNumber)),
+    buffer,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Existing reports (reuse the current server-side PDF generators)     */
 /* ------------------------------------------------------------------ */
@@ -742,6 +884,8 @@ export async function buildWhatsAppDocumentPdf(
       return resolveDebitNote(scope, documentId);
     case 'PRODUCTION_CHALLAN':
       return resolveProductionChallan(scope, documentId);
+    case 'DELIVERY_CHALLAN':
+      return resolveDeliveryChallan(scope, documentId);
     default:
       return resolveReport(documentType, scope, documentId, reportRequest);
   }

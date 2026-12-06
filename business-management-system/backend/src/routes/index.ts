@@ -17,6 +17,7 @@ import debitNoteRoutes from './debitNoteRoutes.js';
 import reportRoutes from './reportRoutes.js';
 import bankReconciliationRoutes from './bankReconciliationRoutes.js';
 import whatsappRoutes from './whatsappRoutes.js';
+import deliveryChallanRoutes from './deliveryChallanRoutes.js';
 import {
   bankInstrumentRoutes,
   bankReceiptBookRoutes,
@@ -38,6 +39,7 @@ router.use('/masters', reportMasterRoutes);
 
 // Manufacturing & Production Receive (Phase 7)
 router.use('/manufacturing/production-receive', productionReceiveRoutes);
+router.use('/manufacturing/delivery-challan', deliveryChallanRoutes);
 
 // GSTIN Verification (Phase 11)
 router.use('/gstin', gstinRoutes);

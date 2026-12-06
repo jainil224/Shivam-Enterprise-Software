@@ -31,6 +31,7 @@ export type WhatsAppDocumentType =
   | 'PURCHASE_BILL'
   | 'DEBIT_NOTE'
   | 'PRODUCTION_CHALLAN'
+  | 'DELIVERY_CHALLAN'
   | 'REPORT_BILL_BASE'
   | 'REPORT_BANK_BOOK'
   | 'REPORT_ACCOUNT_LEDGER'
@@ -81,6 +82,7 @@ export const WHATSAPP_DOCUMENT_LABELS: Record<WhatsAppDocumentType, string> = {
   PURCHASE_BILL: 'Purchase Bill',
   DEBIT_NOTE: 'Debit Note',
   PRODUCTION_CHALLAN: 'Production Challan',
+  DELIVERY_CHALLAN: 'Delivery Challan',
   REPORT_BILL_BASE: 'Bill Base Report',
   REPORT_BANK_BOOK: 'Bank Book',
   REPORT_ACCOUNT_LEDGER: 'Account Ledger',

@@ -224,6 +224,10 @@ export interface ProductionBook {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  balance?: string | number;
+  challanCount?: number;
+  cartonCount?: number;
+  totalNetWeight?: string | number;
   financialYear?: {
     yearName: string;
     isLocked: boolean;
@@ -254,6 +258,88 @@ export interface ProductionReceiveItem {
   updatedAt: string;
 }
 
+
+
+export type DeliveryChallanStatus = 'DRAFT' | 'CONFIRMED' | 'CANCELLED';
+
+export interface DeliveryChallanBook {
+  id: string;
+  companyId: string;
+  financialYearId: string;
+  prefix: string;
+  bookName: string;
+  openingBalance: number | string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  balance?: number | string;
+  challanCount?: number;
+  cartonCount?: number;
+  totalNetWeight?: number | string;
+  _count?: { deliveryChallans: number };
+}
+
+export interface DeliveryChallanItem {
+  id: string;
+  deliveryChallanId: string;
+  sourceProductionReceiveId: string;
+  sourceProductionReceiveItemId: string;
+  rowNumber: number;
+  cartonNumber: string;
+  cartonWeight: number | string;
+  cops: number;
+  grossWeight: number | string;
+  copsWeight: number | string;
+  tareWeight: number | string;
+  netWeight: number | string;
+  averageWeight: number | string;
+  twist?: string | null;
+  lotNumber?: string | null;
+  grade?: string | null;
+}
+
+export interface DeliveryChallan {
+  id: string;
+  companyId: string;
+  financialYearId: string;
+  deliveryChallanBookId: string;
+  challanNumber: string;
+  challanDate: string;
+  partyId?: string | null;
+  deliveryAddress?: string | null;
+  partyGstin?: string | null;
+  yarnQualityId?: string | null;
+  qualityText?: string | null;
+  yarnGradeId?: string | null;
+  gradeText?: string | null;
+  lotNumber?: string | null;
+  brokerId?: string | null;
+  brokerName?: string | null;
+  rate?: number | string | null;
+  lrNumber?: string | null;
+  vehicleNumber?: string | null;
+  remark?: string | null;
+  orderNumber?: string | null;
+  sourceProductionReceiveId: string;
+  totalCartons: number;
+  totalCops: number;
+  totalGrossWeight: number | string;
+  totalNetWeight: number | string;
+  status: DeliveryChallanStatus;
+  cancellationReason?: string | null;
+  cancelledAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: DeliveryChallanItem[];
+  party?: Party | null;
+  yarnQuality?: YarnQuality | null;
+  yarnGrade?: YarnGrade | null;
+  broker?: { id: string; brokerName: string; brokerCode?: string } | null;
+  deliveryChallanBook?: DeliveryChallanBook;
+  sourceProductionReceive?: ProductionReceive & { productionBook?: ProductionBook };
+  financialYear?: FinancialYear;
+  company?: Company;
+}
 export interface ProductionReceive {
   id: string;
   companyId: string;
