@@ -695,8 +695,8 @@ async function resolveDeliveryChallan(
 
   const letterhead = await loadLetterhead(scope);
   const items = challan.items || [];
-  const rowsPerColumn = Math.max(12, Math.ceil(items.length / 3));
-  const cols = [0, 1, 2].map((c) => items.slice(c * rowsPerColumn, (c + 1) * rowsPerColumn));
+  const rowsPerBlock = Math.max(12, Math.ceil(items.length / 3));
+  const blocksCols = [0, 1, 2].map((c) => items.slice(c * rowsPerBlock, (c + 1) * rowsPerBlock));
   const totals = items.reduce(
     (acc: any, item: any) => {
       acc.cartons += 1;
@@ -708,56 +708,63 @@ async function resolveDeliveryChallan(
   );
 
   const itemRows: string[][] = [];
-  for (let i = 0; i < rowsPerColumn; i++) {
+  for (let i = 0; i < rowsPerBlock; i++) {
     const row: string[] = [];
     for (let c = 0; c < 3; c++) {
-      const it: any = cols[c][i];
-      const sr = it ? String(c * rowsPerColumn + i + 1) : '';
+      const it: any = blocksCols[c][i];
+      const sr = it ? String(c * rowsPerBlock + i + 1) : '';
       row.push(sr, it ? text(it.cartonNumber) : '', it ? qty(it.netWeight) : '', it ? String(it.cops ?? '') : '');
     }
     itemRows.push(row);
   }
 
-  const colTotals = cols.map((arr) => arr.reduce((acc: any, it: any) => {
+  const colTotals = blocksCols.map((arr) => arr.reduce((acc: any, it: any) => {
     acc.count += it ? 1 : 0;
     acc.weight += Number(it?.netWeight || 0);
     return acc;
   }, { count: 0, weight: 0 }));
 
+  const partyName = challan.party ? `M/S. ${text(challan.party.partyName)}` : '';
+  const deliveryName = text((challan as any).deliveryPartyName || (challan as any).brokerName || (challan as any).broker?.brokerName || challan.party?.partyName);
+
   const blocks: StatementBlock[] = [
     infoRow([
-      ['Party', text(challan.party?.partyName)],
-      ['Challan Date', toDisplayDate(challan.challanDate)],
+      ['Vehicle No', text((challan as any).vehicleNumber)],
+      ['EwayBill', text((challan as any).ewayBillNumber || (challan as any).ewayBill)],
     ]),
     infoRow([
+      ['Party', partyName],
+      ['Del .', deliveryName],
+    ]),
+    infoRow([
+      ['Address', text(challan.party?.address)],
       ['Delivery Address', text((challan as any).deliveryAddress || challan.party?.address)],
-      ['Book', text((challan as any).deliveryChallanBook?.bookName)],
+    ]),
+    infoRow([
+      ['GSTIN', text((challan as any).partyGstin || challan.party?.gstin)],
+      ['Challan No / Date', `${text(challan.challanNumber)} / ${toDisplayDate(challan.challanDate)}`],
     ]),
     infoRow([
       ['Quality', text((challan as any).qualityText || (challan as any).yarnQuality?.qualityName)],
-      ['Grade', text((challan as any).gradeText || (challan as any).yarnGrade?.gradeName)],
+      ['Broker', text((challan as any).brokerName || (challan as any).broker?.brokerName)],
     ]),
     infoRow([
-      ['Lot No', text(challan.lotNumber)],
-      ['Source PR Challan', text((challan as any).sourceProductionReceive?.challanNumber)],
+      ['Lot No / Grade', [text(challan.lotNumber), text((challan as any).gradeText || (challan as any).yarnGrade?.gradeName)].filter(Boolean).join(' / ')],
+      ['HSN / Order No', [text((challan as any).hsnCode || (challan as any).yarnQuality?.hsnCode || (challan as any).party?.hsnCode || '54024700'), text((challan as any).orderNumber)].filter(Boolean).join(' / ')],
     ]),
-    infoRow([
-      ['Vehicle No', text((challan as any).vehicleNumber)],
-      ['LR No / Remark', [text((challan as any).lrNumber), text((challan as any).remark)].filter(Boolean).join(' | ')],
-    ]),
-    { type: 'spacer', height: 4 },
+    { type: 'spacer', height: 3 },
     {
       type: 'table',
       columns: [
-        { text: 'Sr', weight: 0.5, align: 'right' },
+        { text: 'Sr', weight: 0.45, align: 'right' },
         { text: 'Box No', weight: 1.0, align: 'left' },
         { text: 'Weight', weight: 1.0, align: 'right' },
         { text: 'Cheese', weight: 0.8, align: 'right' },
-        { text: 'Sr', weight: 0.5, align: 'right' },
+        { text: 'Sr', weight: 0.45, align: 'right' },
         { text: 'Box No', weight: 1.0, align: 'left' },
         { text: 'Weight', weight: 1.0, align: 'right' },
         { text: 'Cheese', weight: 0.8, align: 'right' },
-        { text: 'Sr', weight: 0.5, align: 'right' },
+        { text: 'Sr', weight: 0.45, align: 'right' },
         { text: 'Box No', weight: 1.0, align: 'left' },
         { text: 'Weight', weight: 1.0, align: 'right' },
         { text: 'Cheese', weight: 0.8, align: 'right' },
@@ -765,24 +772,28 @@ async function resolveDeliveryChallan(
       rows: itemRows,
       emptyText: 'No selected cartons on this delivery challan.',
       totalRow: [
-        { text: 'Total', weight: 0.5, align: 'left', bold: true },
+        { text: 'Total', weight: 0.45, align: 'left', bold: true },
         { text: String(colTotals[0].count), weight: 1.0, align: 'center', bold: true },
         { text: qty(colTotals[0].weight), weight: 1.0, align: 'right', bold: true },
-        { text: '', weight: 0.8, align: 'right', bold: true },
-        { text: '', weight: 0.5, align: 'left', bold: true },
+        { text: '', weight: 0.8, align: 'right' },
+        { text: '', weight: 0.45, align: 'left' },
         { text: String(colTotals[1].count), weight: 1.0, align: 'center', bold: true },
         { text: qty(colTotals[1].weight), weight: 1.0, align: 'right', bold: true },
-        { text: '', weight: 0.8, align: 'right', bold: true },
-        { text: '', weight: 0.5, align: 'left', bold: true },
+        { text: '', weight: 0.8, align: 'right' },
+        { text: '', weight: 0.45, align: 'left' },
         { text: String(colTotals[2].count), weight: 1.0, align: 'center', bold: true },
         { text: qty(colTotals[2].weight), weight: 1.0, align: 'right', bold: true },
-        { text: '', weight: 0.8, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right' },
       ],
     },
-    { type: 'spacer', height: 6 },
+    { type: 'spacer', height: 4 },
     infoRow([
-      ['Total Cartn', String(totals.cartons)],
-      ['Total Weight / Cheese', `${qty(totals.netWeight)} / ${totals.cops}`],
+      ['Total Cartn / Weight', `${totals.cartons} / ${qty(totals.netWeight)}`],
+      ['Total Cheese', String(totals.cops)],
+    ]),
+    infoRow([
+      ["Buyer's Sign. / Checked By", '____________________ / ____________________'],
+      ['For / Authorise Signatory', `For. ${text(challan.company?.companyName)}    ____________________`],
     ]),
   ];
 
@@ -790,7 +801,7 @@ async function resolveDeliveryChallan(
     letterhead,
     'DELIVERY CHALLAN',
     text(challan.challanNumber),
-    'Challan Date: ' + toDisplayDate(challan.challanDate),
+    'Date: ' + toDisplayDate(challan.challanDate),
     blocks,
     'landscape'
   );
