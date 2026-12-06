@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Trash2 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCompany } from '../context/CompanyContext';
 import {
@@ -384,6 +385,20 @@ export const ProductionReceiveEntryPage: React.FC = () => {
     );
   };
 
+  // Delete a carton row (removes it from the grid; totals recalc automatically)
+  const handleDeleteRow = (rowId: string, idx: number) => {
+    if (isCancelledRecord) return;
+    setHasDirtyForm(true);
+    setRows((prev) => prev.filter((r) => r.id !== rowId));
+    setActiveRowIndex((current) => {
+      if (current === idx) return Math.max(0, idx - 1);
+      if (current > idx) return current - 1;
+      return current;
+    });
+    setErrorMessage(null);
+    setSuccessMessage(null);
+  };
+
   // Header field synchronization
   const handleEmptyCopsWeightChange = (newVal: string) => {
     setHasDirtyForm(true);
@@ -634,38 +649,21 @@ export const ProductionReceiveEntryPage: React.FC = () => {
         setHasDirtyForm(false);
       } else {
         const result = await createProductionReceive(payload);
-        setSuccessMessage(`Challan #${result.challan.challanNumber} saved successfully! (${result.challan.items.length} cartons, ${totals.totalNetWeight.toFixed(3)} kg)`);
-
-        // Advance next numbers
-        const nextNums = await getNextProductionReceiveNumbers(selectedBook.id);
-        setChallanNumber(nextNums.nextChallanNumber || (parseInt(challanNumber, 10) + 1).toString());
-        const nextCartonSuggestion = nextNums.nextCartonNumber || getNextCartonNumber(completedRows[completedRows.length - 1].cartonNumber);
-        setSuggestedNewNo(nextCartonSuggestion);
-
-        // Reset to fresh first carton ready for entry
-        const selectedGradeName = grades.find((g) => g.id === yarnGradeId)?.gradeName || '';
-        const firstDerived = calculateRowDerived('1.000', '24', '', emptyCopsWeight);
-        setRows([
-          {
-            id: Math.random().toString(),
-            cartonNumber: nextCartonSuggestion,
-            cartonWeight: '1.000',
-            cops: '24',
-            grossWeight: '',
-            copsWeight: emptyCopsWeight,
-            tareWeight: firstDerived.tareWeight,
-            netWeight: 0,
-            averageWeight: 0,
-            twist: twist,
-            lotNumber: lotNumber,
-            grade: selectedGradeName,
-          },
-        ]);
-        setLoadedChallanId(null);
+        const savedId = result.challan.id;
+        setLoadedChallanId(savedId);
         setIsCancelledRecord(false);
         setHasDirtyForm(false);
-        setActiveRowIndex(0);
-        focusField('0_cartonNumber');
+        setSuccessMessage(`Challan #${result.challan.challanNumber} saved successfully! (${result.challan.items.length} cartons, ${totals.totalNetWeight.toFixed(3)} kg)`);
+
+        // Keep the saved challan loaded so it can be printed immediately.
+        // Update URL to edit mode (replace) without resetting the form.
+        navigate(`/manufacturing/production-receive/entry?edit=${savedId}&bookId=${selectedBook.id}`, { replace: true });
+        try {
+          const navResult = await getProductionReceiveNavigation(savedId, selectedBook.id);
+          setNavIds(navResult);
+        } catch {
+          // non-blocking
+        }
       }
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to save production challan.');
@@ -716,7 +714,8 @@ export const ProductionReceiveEntryPage: React.FC = () => {
 
   // Print (4 - Print)
   const handlePrint = () => {
-    if (editId) {
+    const savedChallanId = editId || loadedChallanId;
+    if (savedChallanId) {
       setShowPrintOptions(true);
     } else {
       setErrorMessage('Please save the challan first before printing.');
@@ -1143,6 +1142,7 @@ export const ProductionReceiveEntryPage: React.FC = () => {
               <col style={{ width: '82px' }} />
               <col style={{ width: '110px' }} />
               <col />
+              <col style={{ width: '34px' }} />
             </colgroup>
             {/* Table Header */}
             <thead className="bg-[#c2ded7] text-[#1e403a] font-bold sticky top-0 z-10 border-b border-[#789d93]">
@@ -1158,6 +1158,7 @@ export const ProductionReceiveEntryPage: React.FC = () => {
                 <th className="py-1 px-2 border-r border-[#789d93] text-right font-bold">Weight</th>
                 <th className="py-1 px-2 border-r border-[#789d93] text-left">LOT NO</th>
                 <th className="py-1 px-3 text-right">Avg_Wgt</th>
+                <th className="py-1 px-1 text-center" title="Delete row"></th>
               </tr>
             </thead>
 
@@ -1295,8 +1296,24 @@ export const ProductionReceiveEntryPage: React.FC = () => {
                       </td>
 
                       {/* Avg_Wgt (Calculated: Net Weight / Cops) */}
-                      <td className="py-0.5 px-3 text-right font-mono text-slate-950">
+                      <td className="py-0.5 px-3 text-right font-mono text-slate-950 border-r border-[#e2ece6]">
                         {formatAverageWeight(r.netWeight, r.cops)}
+                      </td>
+
+                      {/* Delete row */}
+                      <td className="py-0.5 px-1 text-center">
+                        <button
+                          type="button"
+                          title="Delete this row"
+                          disabled={isCancelledRecord}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteRow(r.id, idx);
+                          }}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 disabled:hover:text-slate-400 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -1329,7 +1346,8 @@ export const ProductionReceiveEntryPage: React.FC = () => {
                     <td className="py-0.5 px-2 text-right border-r border-[#e2ece6]"></td>
                     <td className="py-0.5 px-2 text-left border-r border-[#e2ece6]"></td>
                     {/* In Screenshot 2, the Avg_Wgt column has a soft grey background on empty rows */}
-                    <td className="py-0.5 px-3 text-right bg-[#e2e8e5]"></td>
+                    <td className="py-0.5 px-3 text-right bg-[#e2e8e5] border-r border-[#e2ece6]"></td>
+                    <td className="py-0.5 px-1 text-center"></td>
                   </tr>
                 );
               })}
@@ -1507,7 +1525,7 @@ export const ProductionReceiveEntryPage: React.FC = () => {
         isOpen={showPrintOptions}
         onClose={() => setShowPrintOptions(false)}
         currentChallanNumber={challanNumber}
-        challanId={editId}
+        challanId={editId || loadedChallanId || null}
         productionBookId={bookIdParam || ''}
         onPrint={(opts: PrintOptions) => {
           setShowPrintOptions(false);
@@ -1519,7 +1537,7 @@ export const ProductionReceiveEntryPage: React.FC = () => {
             copies: opts.copies.toString(),
             landscape: opts.landscape.toString(),
             bookId: bookIdParam || '',
-            challanId: editId || '',
+            challanId: editId || loadedChallanId || '',
           });
           window.open(`/manufacturing/packing-slip/print?${params.toString()}`, '_blank');
         }}
@@ -1533,7 +1551,7 @@ export const ProductionReceiveEntryPage: React.FC = () => {
             copies: opts.copies.toString(),
             landscape: opts.landscape.toString(),
             bookId: bookIdParam || '',
-            challanId: editId || '',
+            challanId: editId || loadedChallanId || '',
           });
           navigate(`/manufacturing/packing-slip/print?${params.toString()}`);
         }}
@@ -1547,7 +1565,7 @@ export const ProductionReceiveEntryPage: React.FC = () => {
             copies: opts.copies.toString(),
             landscape: opts.landscape.toString(),
             bookId: bookIdParam || '',
-            challanId: editId || '',
+            challanId: editId || loadedChallanId || '',
           });
           navigate(`/manufacturing/packing-slip/print?${params.toString()}`);
         }}
