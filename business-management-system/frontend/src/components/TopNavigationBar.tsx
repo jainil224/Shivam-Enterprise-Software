@@ -462,6 +462,25 @@ export const TopNavigationBar: React.FC<TopNavigationBarProps> = ({
                   )}
                 </div>
 
+                {/* 1A. Delivery Challan (Phase 20) */}
+                <div
+                  className="relative group"
+                  onMouseEnter={() => setActiveSubMenu('delivery_challan')}
+                  onClick={(e) => { e.stopPropagation(); setActiveSubMenu(activeSubMenu === 'delivery_challan' ? null : 'delivery_challan'); }}
+                >
+                  <div className="px-3 py-2 hover:bg-slate-50 flex items-center justify-between text-slate-700 font-semibold cursor-pointer">
+                    <span>2. Delivery Challan</span>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  </div>
+                  {activeSubMenu === 'delivery_challan' && (
+                    <div className="absolute left-full top-0 -mt-1 ml-0.5 w-64 bg-white rounded-lg shadow-xl border border-slate-200 py-1 text-slate-800 z-50 text-xs animate-in fade-in duration-75">
+                      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">Delivery Challan</div>
+                      <button onClick={() => { setActiveMenu(null); setActiveSubMenu(null); navigate('/manufacturing/delivery-challan/books'); }} className="w-full text-left px-3 py-2 hover:bg-blue-50 hover:text-blue-700 transition-colors border-b border-slate-50">Entry</button>
+                      <button onClick={() => { setActiveMenu(null); setActiveSubMenu(null); navigate('/manufacturing/delivery-challan/records'); }} className="w-full text-left px-3 py-2 hover:bg-blue-50 hover:text-blue-700 transition-colors">Delivery Challan Register</button>
+                    </div>
+                  )}
+                </div>
+
                 {/* 2 to 7 Manufacturing Items */}
                 {MANUFACTURING_MENU_ITEMS.slice(1).map((mItem, midx) => (
                   <button

@@ -37,6 +37,12 @@ import {
   PackingSlipPrintOptionsModal,
   PrintOptions,
 } from '../components/PackingSlipPrintOptionsModal';
+import { extractProductionReceiveChallanImage } from '../services/api';
+import {
+  ChallanExtractedRow,
+  normalizeChallanExtractedRows,
+  parseChallanTextFallback,
+} from '../utils/challanImageImport';
 
 export const ProductionReceiveEntryPage: React.FC = () => {
   const navigate = useNavigate();
@@ -112,6 +118,17 @@ export const ProductionReceiveEntryPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+
+  // Challan image import (Phase 20.3)
+  const [showImageImportModal, setShowImageImportModal] = useState(false);
+  const [imageImportFile, setImageImportFile] = useState<File | null>(null);
+  const [imageImportPreviewUrl, setImageImportPreviewUrl] = useState<string | null>(null);
+  const [imageImportRawText, setImageImportRawText] = useState('');
+  const [imageImportRows, setImageImportRows] = useState<(ChallanExtractedRow & { selected?: boolean; grossWeightText?: string })[]>([]);
+  const [imageImportNotes, setImageImportNotes] = useState<string | null>(null);
+  const [imageImportError, setImageImportError] = useState<string | null>(null);
+  const [isExtractingImage, setIsExtractingImage] = useState(false);
+  const [imageImportRotation, setImageImportRotation] = useState<0 | 90 | 180 | 270>(0);
 
   // Recalculate totals on rows change (only completed rows with grossWeight > 0 contribute)
   useEffect(() => {
@@ -541,6 +558,338 @@ export const ProductionReceiveEntryPage: React.FC = () => {
     setErrorMessage(
       'Weight Scale: No electronic scale hardware is currently connected. Please enter the gross weight manually in the Gross column. (Scale hardware integration can be configured when a compatible serial/USB scale is connected).'
     );
+  };
+
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read selected image file.'));
+      reader.readAsDataURL(file);
+    });
+
+  const loadImageElement = (src: string): Promise<HTMLImageElement> =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Failed to load image preview for rotation.'));
+      img.src = src;
+    });
+
+  const renderRotatedImageDataUrl = async (file: File, rotation: 0 | 90 | 180 | 270): Promise<{ dataUrl: string; mimeType: string }> => {
+    const originalDataUrl = await readFileAsDataUrl(file);
+    if (rotation === 0) {
+      const match = originalDataUrl.match(/^data:([a-zA-Z0-9.+\/-]+);base64,(.+)$/);
+      return { dataUrl: originalDataUrl, mimeType: match?.[1] || file.type || 'image/jpeg' };
+    }
+    const img = await loadImageElement(originalDataUrl);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas not supported in this browser.');
+
+    const radians = (rotation * Math.PI) / 180;
+    const swap = rotation === 90 || rotation === 270;
+    canvas.width = swap ? img.height : img.width;
+    canvas.height = swap ? img.width : img.height;
+
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(radians);
+    ctx.drawImage(img, -img.width / 2, -img.height / 2);
+
+    const mimeType = (file.type && /^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) ? (file.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type) : 'image/jpeg';
+    const dataUrl = canvas.toDataURL(mimeType, 0.95);
+    return { dataUrl, mimeType };
+  };
+
+  const openImageImportModal = () => {
+    setImageImportError(null);
+    setImageImportNotes(null);
+    setImageImportRows([]);
+    setImageImportRotation(0);
+    setShowImageImportModal(true);
+  };
+
+  const closeImageImportModal = () => {
+    if (isExtractingImage) return;
+    setShowImageImportModal(false);
+  };
+
+  const handleImageImportFileChange = (file: File | null) => {
+    setImageImportFile(file);
+    setImageImportError(null);
+    setImageImportNotes(null);
+    setImageImportRows([]);
+    setImageImportRotation(0);
+    if (imageImportPreviewUrl) {
+      URL.revokeObjectURL(imageImportPreviewUrl);
+      setImageImportPreviewUrl(null);
+    }
+    if (file) setImageImportPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleRotateImportImage = () => {
+    setImageImportRotation((prev) => ((prev + 90) % 360) as 0 | 90 | 180 | 270);
+  };
+
+  const handleAutoFixImportSequence = () => {
+    const numericRows = imageImportRows
+      .map((r, idx) => ({ idx, n: Number(r.cartonNumber) }))
+      .filter((x) => Number.isFinite(x.n));
+    if (numericRows.length < 3) {
+      setImageImportError('Auto-fix needs at least 3 numeric carton rows.');
+      return;
+    }
+    // Determine dominant +1 sequence base.
+    let base = numericRows[0].n;
+    let bestScore = -1;
+    for (let i = 0; i < numericRows.length; i++) {
+      const candidateBase = numericRows[i].n - numericRows[i].idx;
+      let score = 0;
+      for (let j = 0; j < numericRows.length; j++) {
+        if (candidateBase + numericRows[j].idx === numericRows[j].n) score++;
+      }
+      if (score > bestScore) { bestScore = score; base = candidateBase; }
+    }
+
+    const fixed = imageImportRows.map((row, idx) => {
+      const expected = String(base + idx);
+      const currentNum = Number(row.cartonNumber);
+      const shouldFix = !Number.isFinite(currentNum) || String(currentNum) !== expected;
+      if (!shouldFix) {
+        return { ...row, warningMessage: row.warningMessage || undefined };
+      }
+      const prevWarn = row.warningMessage ? `${row.warningMessage}. ` : '';
+      return {
+        ...row,
+        cartonNumber: expected,
+        hasSequenceWarning: true,
+        expectedCartonNumber: expected,
+        warningMessage: `${prevWarn}Auto-fixed carton number to ${expected} (verify against image).`.trim(),
+        selected: row.selected !== false,
+      };
+    });
+
+    setImageImportRows(fixed);
+    setImageImportNotes((prev) => [prev, 'Auto-fix applied for carton sequence. Please verify highlighted rows against the image before Apply.'].filter(Boolean).join(' | '));
+  };
+
+  const handleExtractChallanImage = async () => {
+    setImageImportError(null);
+    setImageImportNotes(null);
+    const rawText = imageImportRawText.trim();
+    if (!imageImportFile && !rawText) {
+      setImageImportError('Select a challan image or paste challan text (example: 1) 1569 26/820).');
+      return;
+    }
+    setIsExtractingImage(true);
+    try {
+      let resultRows: (ChallanExtractedRow & { selected?: boolean })[] = [];
+      let notes: string | null = null;
+      let detectedDate: string | null | undefined = null;
+
+      if (imageImportFile) {
+        const rotated = await renderRotatedImageDataUrl(imageImportFile, imageImportRotation);
+        const match = rotated.dataUrl.match(/^data:([a-zA-Z0-9.+\/-]+);base64,(.+)$/);
+        const payload = match
+          ? { imageBase64: match[2], mimeType: match[1] }
+          : { imageBase64: rotated.dataUrl, mimeType: rotated.mimeType || imageImportFile.type || 'image/jpeg' };
+        try {
+          const res = await extractProductionReceiveChallanImage(payload);
+          resultRows = (res.rows || []).map((r: any, idx: number) => ({
+            sr: Number(r.sr) || idx + 1,
+            cartonNumber: String(r.cartonNumber || '').trim(),
+            rawGross: String(r.rawGross || r.grossWeight || '').trim(),
+            grossWeight: Number(r.grossWeight),
+            confidence: r.confidence,
+            uncertainReason: r.uncertainReason || null,
+            hasSequenceWarning: Boolean(r.hasSequenceWarning),
+            expectedCartonNumber: r.expectedCartonNumber,
+            warningMessage: r.warningMessage,
+            selected: true,
+          }));
+          notes = res.notes || null;
+          detectedDate = res.detectedDate;
+        } catch (err: any) {
+          if (rawText) {
+            const fallbackRows = parseChallanTextFallback(rawText);
+            if (fallbackRows.length > 0) {
+              resultRows = fallbackRows.map((r) => ({ ...r, selected: true }));
+              notes = `Image extraction failed (${err?.message || 'unknown error'}). Used local text fallback parser.`;
+            } else {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        try {
+          const res = await extractProductionReceiveChallanImage({ rawText });
+          resultRows = (res.rows || []).map((r: any, idx: number) => ({
+            sr: Number(r.sr) || idx + 1,
+            cartonNumber: String(r.cartonNumber || '').trim(),
+            rawGross: String(r.rawGross || r.grossWeight || '').trim(),
+            grossWeight: Number(r.grossWeight),
+            confidence: r.confidence,
+            uncertainReason: r.uncertainReason || null,
+            hasSequenceWarning: Boolean(r.hasSequenceWarning),
+            expectedCartonNumber: r.expectedCartonNumber,
+            warningMessage: r.warningMessage,
+            selected: true,
+          }));
+          notes = res.notes || null;
+          detectedDate = res.detectedDate;
+        } catch {
+          resultRows = parseChallanTextFallback(rawText).map((r) => ({ ...r, selected: true }));
+          notes = 'Parsed locally using fallback text parser.';
+        }
+      }
+
+      const normalized = normalizeChallanExtractedRows(resultRows as unknown as Array<Record<string, unknown>>);
+      if (normalized.rows.length === 0) {
+        setImageImportRows([]);
+        setImageImportError('No valid carton rows detected. Please use a clearer image or paste rows like "1) 1569 26/820".');
+        return;
+      }
+
+      const mergedNotes = [notes, normalized.warnings.length ? `Warnings: ${normalized.warnings.join(' ')}` : null, detectedDate ? `Detected date: ${detectedDate}` : null]
+        .filter(Boolean)
+        .join(' | ');
+      setImageImportRows(normalized.rows.map((r) => ({ ...r, selected: true, grossWeightText: Number(r.grossWeight).toFixed(3) })));
+      setImageImportNotes(mergedNotes || null);
+    } catch (err: any) {
+      setImageImportError(err?.message || 'Failed to extract challan rows.');
+      setImageImportRows([]);
+    } finally {
+      setIsExtractingImage(false);
+    }
+  };
+
+  const toggleImportRowSelection = (index: number) => {
+    setImageImportRows((prev) => prev.map((r, i) => (i === index ? { ...r, selected: !r.selected } : r)));
+  };
+
+  const updateImportRowField = (index: number, field: 'cartonNumber' | 'grossWeight', value: string) => {
+    setImageImportRows((prev) => prev.map((r, i) => {
+      if (i !== index) return r;
+      if (field === 'cartonNumber') return { ...r, cartonNumber: value };
+      const grossWeight = Number(value);
+      return {
+        ...r,
+        grossWeightText: value,
+        grossWeight: Number.isFinite(grossWeight) ? grossWeight : r.grossWeight,
+        rawGross: value || r.rawGross,
+      };
+    }));
+  };
+
+  const formatImportGrossWeightOnBlur = (index: number) => {
+    setImageImportRows((prev) => prev.map((r, i) => {
+      if (i !== index) return r;
+      const n = Number(r.grossWeightText ?? r.grossWeight);
+      if (!Number.isFinite(n)) return r;
+      return { ...r, grossWeight: Number(n.toFixed(3)), grossWeightText: n.toFixed(3) };
+    }));
+  };
+  const applyImportedRowsToGrid = () => {
+    if (imageImportRows.length === 0) {
+      setImageImportError('No extracted rows to apply.');
+      return;
+    }
+
+    const selectedRows = imageImportRows.filter((r) => r.selected !== false);
+    if (selectedRows.length === 0) {
+      setImageImportError('Select at least one detected row to fill into challan.');
+      return;
+    }
+
+    const unresolvedWarnings = selectedRows.filter((r) => r.hasSequenceWarning || (r.confidence && r.confidence !== 'high'));
+    if (unresolvedWarnings.length > 0) {
+      const ok = window.confirm(`${unresolvedWarnings.length} selected row(s) have sequence/confidence warnings. Apply them to challan anyway?`);
+      if (!ok) return;
+    }
+
+    const selectedGradeName = grades.find((g) => g.id === yarnGradeId)?.gradeName || '';
+    const defaultCartonWeight = (rows[0]?.cartonWeight || '1.000').trim() || '1.000';
+    const defaultCops = (rows[0]?.cops || '24').trim() || '24';
+    const defaultCopsWeight = (emptyCopsWeight || rows[0]?.copsWeight || '0.040').trim() || '0.040';
+    const defaultTwist = (twist || rows[0]?.twist || '800').trim() || '800';
+    const defaultLot = (lotNumber || rows[0]?.lotNumber || 'LOT-101').trim() || 'LOT-101';
+
+    const existingCompleted = rows.filter((r) => r.cartonNumber.trim() && parseFloat(r.grossWeight) > 0);
+    const existingCartons = new Set(existingCompleted.map((r) => r.cartonNumber.trim()));
+    const importedCartons = new Set<string>();
+    const duplicates: string[] = [];
+
+    const prepared = selectedRows
+      .map((r) => ({ ...r, cartonNumber: String(r.cartonNumber || '').trim(), grossWeight: Number(r.grossWeight) }))
+      .filter((r) => r.cartonNumber && Number.isFinite(r.grossWeight) && r.grossWeight > 0);
+
+    const uniqueImported = prepared.filter((r) => {
+      if (existingCartons.has(r.cartonNumber) || importedCartons.has(r.cartonNumber)) {
+        duplicates.push(r.cartonNumber);
+        return false;
+      }
+      importedCartons.add(r.cartonNumber);
+      return true;
+    });
+
+    if (uniqueImported.length === 0) {
+      setImageImportError('All selected carton numbers already exist in the current challan grid (or are duplicates).');
+      return;
+    }
+
+    const importedRows: CartonRowState[] = uniqueImported.map((r) => {
+      const grossStr = Number(r.grossWeight).toFixed(3);
+      const derived = calculateRowDerived(defaultCartonWeight, defaultCops, grossStr, defaultCopsWeight);
+      return {
+        id: Math.random().toString(),
+        cartonNumber: r.cartonNumber,
+        cartonWeight: Number(defaultCartonWeight).toFixed(3),
+        cops: String(parseInt(defaultCops, 10) || 24),
+        grossWeight: grossStr,
+        copsWeight: Number(defaultCopsWeight).toFixed(3),
+        tareWeight: derived.tareWeight,
+        netWeight: derived.netWeight,
+        averageWeight: derived.averageWeight,
+        twist: defaultTwist,
+        lotNumber: defaultLot,
+        grade: selectedGradeName,
+        hasError: Boolean(derived.error),
+        errorMessage: derived.error,
+      };
+    });
+
+    const lastImported = importedRows[importedRows.length - 1];
+    const nextCartonNum = getNextCartonNumber(lastImported.cartonNumber);
+    const nextDerived = calculateRowDerived(lastImported.cartonWeight, lastImported.cops, '', lastImported.copsWeight);
+    const nextRow: CartonRowState = {
+      id: Math.random().toString(),
+      cartonNumber: nextCartonNum,
+      cartonWeight: lastImported.cartonWeight,
+      cops: lastImported.cops,
+      grossWeight: '',
+      copsWeight: lastImported.copsWeight,
+      tareWeight: nextDerived.tareWeight,
+      netWeight: 0,
+      averageWeight: 0,
+      twist: lastImported.twist,
+      lotNumber: lastImported.lotNumber,
+      grade: lastImported.grade,
+    };
+
+    setRows((prev) => {
+      const keep = prev.filter((r) => r.cartonNumber.trim() || r.grossWeight.trim() || parseFloat(r.grossWeight) > 0);
+      return [...keep, ...importedRows, nextRow];
+    });
+    setSuggestedNewNo(nextCartonNum);
+    setActiveRowIndex(existingCompleted.length + importedRows.length);
+    setHasDirtyForm(true);
+    setShowImageImportModal(false);
+    const dupMsg = duplicates.length ? ` Skipped duplicates: ${duplicates.slice(0, 8).join(', ')}${duplicates.length > 8 ? '...' : ''}.` : '';
+    setSuccessMessage(`Imported ${importedRows.length} carton row(s) from challan image/text.${dupMsg}`);
+    setErrorMessage(null);
+    setTimeout(() => focusField(`${existingCompleted.length + importedRows.length}_grossWeight`), 60);
   };
 
   // Search Taka/Cartoon/Beam (F3)
@@ -1032,19 +1381,27 @@ export const ProductionReceiveEntryPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Weight Scale Button */}
-          <div className="flex items-center">
+          {/* Challan Image Import + Weight Scale */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={openImageImportModal}
+              title="Upload challan image and auto-detect carton no. + gross weight"
+              className="bg-white hover:bg-slate-100 border border-[#789d93] rounded-xs px-2.5 py-1 flex flex-col items-center justify-center text-[10px] font-bold text-slate-700 shadow-2xs leading-tight cursor-pointer"
+            >
+              <span>Upload</span>
+              <span>Challan</span>
+              <span className="text-[8px] text-emerald-700 font-normal">Image Scan</span>
+            </button>
             <button
               onClick={handleWeightScale}
-              title="No electronic scale connected — click for manual entry guidance"
+              title="No electronic scale connected - click for manual entry guidance"
               className="bg-slate-50 hover:bg-slate-100 border border-[#789d93] rounded-xs px-2.5 py-1 flex flex-col items-center justify-center text-[10px] font-bold text-slate-600 shadow-2xs leading-tight cursor-pointer"
             >
               <span>Weight</span>
               <span>Scale</span>
               <span className="text-[8px] text-amber-600 font-normal">Not connected</span>
             </button>
-          </div>
-        </div>
+          </div>        </div>
 
         {/* Row 3 */}
         <div className="flex items-center space-x-4 flex-wrap gap-y-1.5 mb-2">
@@ -1595,6 +1952,223 @@ export const ProductionReceiveEntryPage: React.FC = () => {
       />
 
       {/* ── F3 Search Taka/Cartoon/Beam Modal ────────────────────────────────── */}
+
+      {/* Challan Image Import Modal (Phase 20.3) */}
+      {showImageImportModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#dce8e1] border-2 border-[#2c5f57] rounded-none shadow-2xl w-[980px] max-w-full max-h-[90vh] overflow-hidden flex flex-col font-sans select-none">
+            <div className="bg-[#2c5f57] text-white px-3 py-1 flex items-center justify-between border-b border-[#1f4842]">
+              <span className="font-bold text-xs tracking-wide">Upload Challan Image & Auto-Detect Carton No + Gross Weight</span>
+              <button
+                onClick={closeImageImportModal}
+                disabled={isExtractingImage}
+                className="w-4 h-4 bg-[#eb5757] hover:bg-red-600 text-white flex items-center justify-center text-[10px] font-bold rounded-xs cursor-pointer disabled:opacity-50"
+              >
+                X
+              </button>
+            </div>
+
+            <div className="p-3 overflow-auto space-y-3">
+              <div className="bg-amber-50 border border-amber-300 text-amber-900 px-3 py-2 text-[11px] rounded-xs space-y-1">
+                <div>Upload a handwritten challan photo. The system will auto-detect carton numbers and gross weights (e.g. 26/820 = 26.820 kg), ignore dates/headers/totals, and let you review before applying.</div>
+                <div className="font-semibold">Tip: Rotate image upright before clicking Detect Cartons for 100% accuracy.</div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="bg-white border border-[#789d93] p-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-slate-800">1) Upload Image</div>
+                    <button
+                      type="button"
+                      onClick={handleRotateImportImage}
+                      disabled={!imageImportFile || isExtractingImage}
+                      className="bg-white hover:bg-slate-100 border border-[#789d93] text-slate-700 rounded-xs px-2 py-0.5 text-[10px] font-bold disabled:opacity-50"
+                    >
+                      Rotate 90 deg
+                    </button>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    onChange={(e) => handleImageImportFileChange(e.target.files?.[0] || null)}
+                    className="block w-full text-xs"
+                    disabled={isExtractingImage}
+                  />
+                  {imageImportPreviewUrl ? (
+                    <div className="border border-slate-200 bg-slate-50 p-1 max-h-56 overflow-auto">
+                      <img
+                        src={imageImportPreviewUrl}
+                        alt="Challan preview"
+                        className="max-w-full h-auto mx-auto transition-transform"
+                        style={{ transform: `rotate(${imageImportRotation}deg)`, transformOrigin: 'center center' }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="border border-dashed border-slate-300 bg-slate-50 text-slate-500 text-[11px] p-4 text-center">
+                      No image selected.
+                    </div>
+                  )}
+                  <div className="text-[10px] text-slate-500 flex items-center justify-between gap-2">
+                    <span>Supported: JPG/PNG/WEBP. Large clear photos work best.</span>
+                    <span className="font-semibold text-amber-700">Rotation: {imageImportRotation} deg (sent upright)</span>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#789d93] p-2 space-y-2">
+                  <div className="text-xs font-bold text-slate-800">2) Paste Text (Fallback / Test)</div>
+                  <textarea
+                    value={imageImportRawText}
+                    onChange={(e) => setImageImportRawText(e.target.value)}
+                    placeholder={"Example:\n1) 1569 26/820\n2) 1570 26/540\n3) 1571 26/880"}
+                    className="w-full min-h-[180px] border border-slate-300 rounded-xs p-2 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-[#2c5f57]"
+                    disabled={isExtractingImage}
+                  />
+                  <div className="text-[10px] text-slate-500">
+                    If Gemini API key is missing or image extraction fails, this fallback parser can still detect rows like <span className="font-mono">1) 1569 26/820</span>.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  onClick={handleExtractChallanImage}
+                  disabled={isExtractingImage}
+                  className="bg-[#2c5f57] hover:bg-[#244f49] text-white px-3 py-1.5 text-xs font-bold rounded-xs border border-[#1f4842] disabled:opacity-50 cursor-pointer"
+                >
+                  {isExtractingImage ? 'Extracting...' : 'Detect Cartons'}
+                </button>
+                <button
+                  onClick={handleAutoFixImportSequence}
+                  disabled={isExtractingImage || imageImportRows.length < 3}
+                  className="bg-amber-100 hover:bg-amber-200 text-amber-900 px-3 py-1.5 text-xs font-bold rounded-xs border border-amber-400 disabled:opacity-50 cursor-pointer"
+                  title="Auto-fix carton numbers to +1 sequence (review before applying)"
+                >
+                  Auto-Fix Sequence
+                </button>
+                <button
+                  onClick={() => { setImageImportRows([]); setImageImportNotes(null); setImageImportError(null); }}
+                  disabled={isExtractingImage}
+                  className="bg-white hover:bg-slate-100 text-slate-800 px-3 py-1.5 text-xs font-bold rounded-xs border border-[#789d93] disabled:opacity-50 cursor-pointer"
+                >
+                  Clear Result
+                </button>
+                <span className="text-[11px] text-slate-600">
+                  Detected rows: <strong>{imageImportRows.length}</strong>
+                </span>
+              </div>
+
+              {imageImportError && (
+                <div className="bg-red-50 border border-red-300 text-red-700 px-3 py-2 text-xs rounded-xs">
+                  {imageImportError}
+                </div>
+              )}
+              {imageImportNotes && (
+                <div className="bg-blue-50 border border-blue-200 text-blue-800 px-3 py-2 text-[11px] rounded-xs whitespace-pre-wrap">
+                  {imageImportNotes}
+                </div>
+              )}
+              {(() => {
+                const warnCount = imageImportRows.filter((r) => r.hasSequenceWarning || (r.confidence && r.confidence !== 'high')).length;
+                return warnCount > 0 ? (
+                  <div className="bg-red-50 border border-red-400 text-red-800 px-3 py-2 text-[11px] rounded-xs font-semibold">
+                    {warnCount} row(s) need verification before filling. Check highlighted carton number / raw gross against the image.
+                  </div>
+                ) : null;
+              })()}
+
+              <div className="bg-white border border-[#789d93]">
+                <div className="px-2 py-1 border-b border-[#d4e4dd] bg-[#edf5f2] text-xs font-bold text-slate-800 flex items-center justify-between gap-2">
+                  <span>Detected Rows (Review before Apply)</span>
+                  <span className="text-[10px] font-normal text-slate-600">Compare Raw Gross vs Gross (kg) before filling</span>
+                </div>
+                <div className="max-h-64 overflow-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead className="bg-[#c2ded7] text-slate-800 sticky top-0">
+                      <tr>
+                        <th className="border-b border-[#789d93] px-2 py-1 text-center w-10">Use</th>
+                        <th className="border-b border-[#789d93] px-2 py-1 text-left w-12">Sr</th>
+                        <th className="border-b border-[#789d93] px-2 py-1 text-left">Carton No</th>
+                        <th className="border-b border-[#789d93] px-2 py-1 text-left">Raw Gross</th>
+                        <th className="border-b border-[#789d93] px-2 py-1 text-right">Gross (kg)</th>
+                        <th className="border-b border-[#789d93] px-2 py-1 text-left">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {imageImportRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-3 py-4 text-center text-slate-500 italic">No extracted rows yet.</td>
+                        </tr>
+                      ) : (
+                        imageImportRows.map((r, idx) => {
+                          const warn = r.hasSequenceWarning || (r.confidence && r.confidence !== 'high');
+                          return (
+                            <tr key={`${r.cartonNumber}-${idx}`} className={warn ? 'bg-amber-50' : (idx % 2 === 0 ? 'bg-white' : 'bg-[#fbfdfc]')}>
+                              <td className="border-b border-slate-100 px-2 py-1 text-center">
+                                <input type="checkbox" checked={r.selected !== false} onChange={() => toggleImportRowSelection(idx)} />
+                              </td>
+                              <td className="border-b border-slate-100 px-2 py-1 font-mono">{r.sr}</td>
+                              <td className="border-b border-slate-100 px-2 py-1">
+                                <input
+                                  value={r.cartonNumber}
+                                  onChange={(e) => updateImportRowField(idx, 'cartonNumber', e.target.value)}
+                                  className={`w-24 border rounded-xs px-1 py-0.5 font-mono font-semibold ${warn ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-900'}`}
+                                />
+                              </td>
+                              <td className="border-b border-slate-100 px-2 py-1 font-mono text-slate-700">{r.rawGross}</td>
+                              <td className="border-b border-slate-100 px-2 py-1 text-right">
+                                <input
+                                  type="number"
+                                  step="0.001"
+                                  value={r.grossWeightText ?? (Number.isFinite(r.grossWeight) ? r.grossWeight.toFixed(3) : '')}
+                                  onChange={(e) => updateImportRowField(idx, 'grossWeight', e.target.value)}
+                                  onBlur={() => formatImportGrossWeightOnBlur(idx)}
+                                  className={`w-24 border rounded-xs px-1 py-0.5 font-mono text-right font-semibold ${warn ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white'}`}
+                                />
+                              </td>
+                              <td className="border-b border-slate-100 px-2 py-1">
+                                {warn ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-700">
+                                    <span className="px-1 py-0.5 bg-red-100 border border-red-300 rounded-xs">Verify</span>
+                                    <span>{r.warningMessage || (r.expectedCartonNumber ? `Sequence mismatch (expected ${r.expectedCartonNumber})` : (r.confidence && r.confidence !== 'high' ? `Confidence ${r.confidence}` : 'Check row'))}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-emerald-700">OK</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-3 py-2 bg-[#e4eee8] border-t border-[#789d93] flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-[10px] text-slate-600">
+                Tip: After apply, review carton defaults (Cops/Carton Wt/Tare) and press Save.
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={closeImageImportModal}
+                  disabled={isExtractingImage}
+                  className="bg-white hover:bg-slate-100 border border-[#789d93] text-slate-800 rounded-xs px-4 py-1 text-xs font-bold shadow-2xs cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={applyImportedRowsToGrid}
+                  disabled={isExtractingImage || imageImportRows.length === 0}
+                  className="bg-emerald-700 hover:bg-emerald-800 border border-emerald-900 text-white rounded-xs px-4 py-1 text-xs font-bold shadow-2xs cursor-pointer disabled:opacity-50"
+                >
+                  Fill into Challan
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {showSearchModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-[#dce8e1] border-2 border-[#2c5f57] rounded-none shadow-2xl w-[500px] max-w-full flex flex-col font-sans select-none">

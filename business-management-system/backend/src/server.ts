@@ -7,18 +7,37 @@ import { whatsappSessionService } from './services/whatsapp/whatsappSessionServi
 
 const app = express();
 
-// Configure CORS restricted to frontend origin
-const allowedOrigins = [
+// Configure CORS (local dev + production frontend origins)
+const configuredOrigins = [
   config.frontendUrl,
+  ...(process.env.CORS_ORIGINS || '').split(','),
+  ...(process.env.FRONTEND_URL || '').split(','),
+]
+  .map((value) => value.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const allowedOrigins = new Set([
+  ...configuredOrigins,
   'http://localhost:5173',
   'http://127.0.0.1:5173',
-];
+]);
+
+const allowVercelPreviews =
+  (process.env.ALLOW_VERCEL_PREVIEWS || '').trim().toLowerCase() === 'true';
+
+const isAllowedOrigin = (origin: string): boolean => {
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedOrigins.has(normalized)) return true;
+  if (normalized.startsWith('http://192.168.') || normalized.startsWith('http://10.')) return true;
+  if (allowVercelPreviews && /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized)) return true;
+  return false;
+};
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, or same-origin)
-      if (!origin || allowedOrigins.includes(origin) || origin.startsWith('http://192.168.') || origin.startsWith('http://10.')) {
+      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server, health checks)
+      if (!origin || isAllowedOrigin(origin)) {
         return callback(null, true);
       }
       return callback(new Error(`CORS blocked for origin: ${origin}`));
@@ -31,8 +50,9 @@ app.use(
 );
 
 // Standard JSON body parser
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+// 15mb supports base64 challan-image extraction payloads on /manufacturing/production-receive/extract-image.
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 // Mount API routes
 app.use('/api', apiRoutes);
@@ -50,12 +70,19 @@ app.get('/', (_req, res) => {
 // Centralized error handler
 app.use(errorHandler);
 
-// Start server (bound strictly to localhost for Phase 1 security)
-const server = app.listen(config.port, '127.0.0.1', () => {
-  console.log(`[BMS Backend] Server successfully running at http://localhost:${config.port}`);
+// Start server
+// Local dev stays loopback-bound by default; production/container platforms (Render) need 0.0.0.0.
+const bindHost =
+  process.env.HOST?.trim() ||
+  ((config.isProduction || process.env.RENDER) ? '0.0.0.0' : '127.0.0.1');
+
+const server = app.listen(config.port, bindHost, () => {
+  const displayHost = bindHost === '0.0.0.0' ? 'localhost' : bindHost;
+  console.log(`[BMS Backend] Server successfully running at http://${displayHost}:${config.port} (bound to ${bindHost})`);
   console.log(`[BMS Backend] Environment: ${config.nodeEnv}`);
   // Phase 19.3: re-attach persisted WhatsApp sessions. A session WhatsApp no
   // longer accepts surfaces as AUTH_FAILURE and the UI offers a fresh QR code.
+  // Best-effort only: missing Chrome/Chromium in cloud containers must not crash the API.
   void whatsappSessionService
     .restoreSessions()
     .then((restored) => {
@@ -73,7 +100,7 @@ const server = app.listen(config.port, '127.0.0.1', () => {
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code === 'EADDRINUSE') {
     console.error(
-      `[BMS Backend] Port ${config.port} is already in use on 127.0.0.1. Another backend instance is probably running.`
+      `[BMS Backend] Port ${config.port} is already in use on ${bindHost}. Another backend instance is probably running.`
     );
     console.error(
       `[BMS Backend] Stop the existing server or set a different PORT in backend/.env, then start again.`
@@ -85,7 +112,7 @@ server.on('error', (error: NodeJS.ErrnoException) => {
   }
 
   if (error.code === 'EACCES') {
-    console.error(`[BMS Backend] Not allowed to bind 127.0.0.1:${config.port}. Check firewall or port permissions.`);
+    console.error(`[BMS Backend] Not allowed to bind ${bindHost}:${config.port}. Check firewall or port permissions.`);
     process.exit(1);
   }
 

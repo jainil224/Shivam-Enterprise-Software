@@ -2024,3 +2024,97 @@ export const exportAccountWiseBalanceMonthWisePdf = async (
     ),
   };
 };
+
+// ─── Phase 20: Delivery Challan ─────────────────────────────────────────────
+
+export const getDeliveryChallanBooks = async () => {
+  const response = await apiClient.get('/manufacturing/delivery-challan/books');
+  return response.data.data;
+};
+
+export const createDeliveryChallanBook = async (payload: { prefix: string; bookName: string; openingBalance?: number | string }) => {
+  const response = await apiClient.post('/manufacturing/delivery-challan/books', payload);
+  return response.data.data;
+};
+
+export const updateDeliveryChallanBook = async (id: string, payload: { prefix?: string; bookName?: string; openingBalance?: number | string; isActive?: boolean }) => {
+  const response = await apiClient.patch(`/manufacturing/delivery-challan/books/${id}`, payload);
+  return response.data.data;
+};
+
+export const validateDeliveryChallanContext = async (deliveryChallanBookId: string) => {
+  const response = await apiClient.get('/manufacturing/delivery-challan/validate-context', { params: { deliveryChallanBookId } });
+  return response.data.data;
+};
+
+export const getNextDeliveryChallanNumber = async (deliveryChallanBookId: string) => {
+  const response = await apiClient.get('/manufacturing/delivery-challan/next-number', { params: { deliveryChallanBookId } });
+  return response.data.data as { nextChallanNumber: string };
+};
+
+export interface ChallanExtractionRow {
+  sr: number;
+  cartonNumber: string;
+  rawGross: string;
+  grossWeight: number;
+  confidence?: 'high' | 'medium' | 'low';
+  uncertainReason?: string | null;
+  hasSequenceWarning?: boolean;
+  expectedCartonNumber?: string;
+  warningMessage?: string;
+}
+
+export interface ChallanExtractionResponse {
+  rows: ChallanExtractionRow[];
+  detectedDate?: string | null;
+  notes?: string | null;
+  source?: 'gemini' | 'text-fallback';
+}
+
+export const extractProductionReceiveChallanImage = async (payload: {
+  imageBase64?: string;
+  mimeType?: string;
+  rawText?: string;
+}): Promise<ChallanExtractionResponse> => {
+  const response = await apiClient.post(
+    '/manufacturing/production-receive/extract-image',
+    payload,
+    { timeout: 180000 } // vision extraction + model fallback can exceed global 8s
+  );
+  return response.data.data;
+};
+
+export const getSourceProductionReceiveForDelivery = async (productionBookId: string, challanNumber: string) => {
+  const response = await apiClient.get('/manufacturing/delivery-challan/source-production-receive', { params: { productionBookId, challanNumber } });
+  return response.data.data;
+};
+
+export const createDeliveryChallan = async (payload: any) => {
+  const response = await apiClient.post('/manufacturing/delivery-challan', payload);
+  return response.data.data;
+};
+
+export const getDeliveryChallanById = async (id: string) => {
+  const response = await apiClient.get(`/manufacturing/delivery-challan/${id}`);
+  return response.data.data;
+};
+
+export const listDeliveryChallans = async (params: any) => {
+  const response = await apiClient.get('/manufacturing/delivery-challan', { params });
+  return response.data;
+};
+
+export const updateDeliveryChallan = async (id: string, payload: any) => {
+  const response = await apiClient.patch(`/manufacturing/delivery-challan/${id}`, payload);
+  return response.data.data;
+};
+
+export const cancelDeliveryChallan = async (id: string, cancellationReason: string) => {
+  const response = await apiClient.patch(`/manufacturing/delivery-challan/${id}/cancel`, { cancellationReason });
+  return response.data.data;
+};
+
+export const getDeliveryChallanNavigation = async (id: string, deliveryChallanBookId: string) => {
+  const response = await apiClient.get(`/manufacturing/delivery-challan/${id}/navigation`, { params: { deliveryChallanBookId } });
+  return response.data.data;
+};

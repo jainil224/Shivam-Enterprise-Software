@@ -17,6 +17,11 @@ import { ProductionRegisterPage } from './pages/ProductionRegisterPage';
 import { ProductionChallanDetailPage } from './pages/ProductionChallanDetailPage';
 import { ProductionChallanPrintPage } from './pages/ProductionChallanPrintPage';
 import { PackingSlipPrintPage } from './pages/PackingSlipPrintPage';
+import { DeliveryChallanBookSelectionPage } from './pages/DeliveryChallanBookSelectionPage';
+import { DeliveryChallanEntryPage } from './pages/DeliveryChallanEntryPage';
+import { DeliveryChallanRegisterPage } from './pages/DeliveryChallanRegisterPage';
+import { DeliveryChallanDetailPage } from './pages/DeliveryChallanDetailPage';
+import { DeliveryChallanPrintPage } from './pages/DeliveryChallanPrintPage';
 import { PurchaseRegisterPage } from './pages/PurchaseRegisterPage';
 import { PurchaseBillEntryPage } from './pages/PurchaseBillEntryPage';
 import { PurchaseBillDetailPage } from './pages/PurchaseBillDetailPage';
@@ -198,6 +203,13 @@ export const App: React.FC = () => {
                   </RequireCompanyContext>
                 }
               />
+
+              {/* Delivery Challan (Phase 20) */}
+              <Route path="/manufacturing/delivery-challan/books" element={<RequireCompanyContext><DeliveryChallanBookSelectionPage /></RequireCompanyContext>} />
+              <Route path="/manufacturing/delivery-challan/entry" element={<RequireCompanyContext><DeliveryChallanEntryPage /></RequireCompanyContext>} />
+              <Route path="/manufacturing/delivery-challan/records" element={<RequireCompanyContext><DeliveryChallanRegisterPage /></RequireCompanyContext>} />
+              <Route path="/manufacturing/delivery-challan/records/:id" element={<RequireCompanyContext><DeliveryChallanDetailPage /></RequireCompanyContext>} />
+              <Route path="/manufacturing/delivery-challan/records/:id/print" element={<RequireCompanyContext><DeliveryChallanPrintPage /></RequireCompanyContext>} />
 
               {/* Transactions — Purchase & Inward (Phase 11) */}
               <Route

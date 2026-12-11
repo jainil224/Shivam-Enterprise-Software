@@ -532,6 +532,7 @@ async function resolveDebitNote(
 /* Production Challan                                                 */
 /* ------------------------------------------------------------------ */
 
+
 async function resolveProductionChallan(
   scope: DocumentPdfScope,
   documentId: string
@@ -664,6 +665,158 @@ async function resolveProductionChallan(
   };
 }
 
+
+async function resolveDeliveryChallan(
+  scope: DocumentPdfScope,
+  documentId: string
+): Promise<BuiltDocumentPdf> {
+  const challan = await prisma.deliveryChallan.findFirst({
+    where: { id: documentId, companyId: scope.companyId, financialYearId: scope.financialYearId },
+    include: {
+      company: true,
+      financialYear: true,
+      party: true,
+      deliveryChallanBook: true,
+      yarnQuality: true,
+      yarnGrade: true,
+      broker: true,
+      sourceProductionReceive: true,
+      items: { orderBy: { rowNumber: 'asc' } },
+    },
+  });
+  if (!challan) {
+    throw new AppError(
+      404,
+      'Delivery challan not found for the active company and financial year.',
+      undefined,
+      'DOCUMENT_NOT_FOUND'
+    );
+  }
+
+  const letterhead = await loadLetterhead(scope);
+  const items = challan.items || [];
+  const rowsPerBlock = Math.max(12, Math.ceil(items.length / 3));
+  const blocksCols = [0, 1, 2].map((c) => items.slice(c * rowsPerBlock, (c + 1) * rowsPerBlock));
+  const totals = items.reduce(
+    (acc: any, item: any) => {
+      acc.cartons += 1;
+      acc.netWeight += Number(item.netWeight || 0);
+      acc.cops += Number(item.cops || 0);
+      return acc;
+    },
+    { cartons: 0, netWeight: 0, cops: 0 }
+  );
+
+  const itemRows: string[][] = [];
+  for (let i = 0; i < rowsPerBlock; i++) {
+    const row: string[] = [];
+    for (let c = 0; c < 3; c++) {
+      const it: any = blocksCols[c][i];
+      const sr = it ? String(c * rowsPerBlock + i + 1) : '';
+      row.push(sr, it ? text(it.cartonNumber) : '', it ? qty(it.netWeight) : '', it ? String(it.cops ?? '') : '');
+    }
+    itemRows.push(row);
+  }
+
+  const colTotals = blocksCols.map((arr) => arr.reduce((acc: any, it: any) => {
+    acc.count += it ? 1 : 0;
+    acc.weight += Number(it?.netWeight || 0);
+    return acc;
+  }, { count: 0, weight: 0 }));
+
+  const partyName = challan.party ? `M/S. ${text(challan.party.partyName)}` : '';
+  const deliveryName = text((challan as any).deliveryPartyName || (challan as any).brokerName || (challan as any).broker?.brokerName || challan.party?.partyName);
+
+  const blocks: StatementBlock[] = [
+    infoRow([
+      ['Vehicle No', text((challan as any).vehicleNumber)],
+      ['EwayBill', text((challan as any).ewayBillNumber || (challan as any).ewayBill)],
+    ]),
+    infoRow([
+      ['Party', partyName],
+      ['Del .', deliveryName],
+    ]),
+    infoRow([
+      ['Address', text(challan.party?.address)],
+      ['Delivery Address', text((challan as any).deliveryAddress || challan.party?.address)],
+    ]),
+    infoRow([
+      ['GSTIN', text((challan as any).partyGstin || challan.party?.gstin)],
+      ['Challan No / Date', `${text(challan.challanNumber)} / ${toDisplayDate(challan.challanDate)}`],
+    ]),
+    infoRow([
+      ['Quality', text((challan as any).qualityText || (challan as any).yarnQuality?.qualityName)],
+      ['Broker', text((challan as any).brokerName || (challan as any).broker?.brokerName)],
+    ]),
+    infoRow([
+      ['Lot No / Grade', [text(challan.lotNumber), text((challan as any).gradeText || (challan as any).yarnGrade?.gradeName)].filter(Boolean).join(' / ')],
+      ['HSN / Order No', [text((challan as any).hsnCode || (challan as any).yarnQuality?.hsnCode || (challan as any).party?.hsnCode || '54024700'), text((challan as any).orderNumber)].filter(Boolean).join(' / ')],
+    ]),
+    { type: 'spacer', height: 3 },
+    {
+      type: 'table',
+      columns: [
+        { text: 'Sr', weight: 0.45, align: 'right' },
+        { text: 'Box No', weight: 1.0, align: 'left' },
+        { text: 'Weight', weight: 1.0, align: 'right' },
+        { text: 'Cheese', weight: 0.8, align: 'right' },
+        { text: 'Sr', weight: 0.45, align: 'right' },
+        { text: 'Box No', weight: 1.0, align: 'left' },
+        { text: 'Weight', weight: 1.0, align: 'right' },
+        { text: 'Cheese', weight: 0.8, align: 'right' },
+        { text: 'Sr', weight: 0.45, align: 'right' },
+        { text: 'Box No', weight: 1.0, align: 'left' },
+        { text: 'Weight', weight: 1.0, align: 'right' },
+        { text: 'Cheese', weight: 0.8, align: 'right' },
+      ],
+      rows: itemRows,
+      emptyText: 'No selected cartons on this delivery challan.',
+      totalRow: [
+        { text: 'Total', weight: 0.45, align: 'left', bold: true },
+        { text: String(colTotals[0].count), weight: 1.0, align: 'center', bold: true },
+        { text: qty(colTotals[0].weight), weight: 1.0, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right' },
+        { text: '', weight: 0.45, align: 'left' },
+        { text: String(colTotals[1].count), weight: 1.0, align: 'center', bold: true },
+        { text: qty(colTotals[1].weight), weight: 1.0, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right' },
+        { text: '', weight: 0.45, align: 'left' },
+        { text: String(colTotals[2].count), weight: 1.0, align: 'center', bold: true },
+        { text: qty(colTotals[2].weight), weight: 1.0, align: 'right', bold: true },
+        { text: '', weight: 0.8, align: 'right' },
+      ],
+    },
+    { type: 'spacer', height: 4 },
+    infoRow([
+      ['Total Cartn / Weight', `${totals.cartons} / ${qty(totals.netWeight)}`],
+      ['Total Cheese', String(totals.cops)],
+    ]),
+    infoRow([
+      ["Buyer's Sign. / Checked By", '____________________ / ____________________'],
+      ['For / Authorise Signatory', `For. ${text(challan.company?.companyName)}    ____________________`],
+    ]),
+  ];
+
+  const buffer = render(
+    letterhead,
+    'DELIVERY CHALLAN',
+    text(challan.challanNumber),
+    'Date: ' + toDisplayDate(challan.challanDate),
+    blocks,
+    'landscape'
+  );
+
+  return {
+    documentType: 'DELIVERY_CHALLAN',
+    documentId: challan.id,
+    documentNumber: text(challan.challanNumber),
+    partyId: challan.partyId,
+    partyName: challan.party ? text(challan.party.partyName) : null,
+    fileName: safeFileName('Delivery_Challan_' + text(challan.challanNumber)),
+    buffer,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Existing reports (reuse the current server-side PDF generators)     */
 /* ------------------------------------------------------------------ */
@@ -742,6 +895,8 @@ export async function buildWhatsAppDocumentPdf(
       return resolveDebitNote(scope, documentId);
     case 'PRODUCTION_CHALLAN':
       return resolveProductionChallan(scope, documentId);
+    case 'DELIVERY_CHALLAN':
+      return resolveDeliveryChallan(scope, documentId);
     default:
       return resolveReport(documentType, scope, documentId, reportRequest);
   }

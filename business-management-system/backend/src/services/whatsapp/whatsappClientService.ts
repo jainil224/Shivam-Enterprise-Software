@@ -51,14 +51,24 @@ const CHROME_CANDIDATES = [
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/chromium',
 ];
 
 /**
  * Resolves the browser executable used by Puppeteer.
- * Checks CHROME_PATH and WHATSAPP_CHROME_PATH, then standard Chrome & Edge locations.
+ * Checks explicit env vars first, then common Windows/Linux install locations.
+ * Returns null when no browser is available (cloud containers without Chrome).
  */
 export function resolveBrowserExecutable(): string | null {
-  const configured = (process.env.CHROME_PATH || process.env.WHATSAPP_CHROME_PATH || '').trim();
+  const configured = (
+    process.env.WHATSAPP_CHROME_PATH ||
+    process.env.CHROME_PATH ||
+    process.env.PUPPETEER_EXECUTABLE_PATH ||
+    ''
+  ).trim();
   if (configured.length > 0) {
     return fs.existsSync(configured) ? configured : null;
   }

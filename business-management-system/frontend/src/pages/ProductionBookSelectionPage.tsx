@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCompany } from '../context/CompanyContext';
 import { getProductionBooks } from '../services/api';
@@ -17,20 +17,15 @@ export const ProductionBookSelectionPage: React.FC = () => {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Load books from PostgreSQL
   const loadBooks = useCallback(async () => {
     if (!activeCompany || !activeFinancialYear) return;
-
     setIsLoading(true);
     setError(null);
-
     try {
       const data = await getProductionBooks({ includeInactive: false });
       const fyBooks = data.filter(
         (b) => b.companyId === activeCompany.id && b.financialYearId === activeFinancialYear.id && b.isActive
       );
-
-      // If user has no production books yet, provide a fallback view
       setBooks(fyBooks);
       setFilteredBooks(fyBooks);
     } catch (err: any) {
@@ -40,48 +35,34 @@ export const ProductionBookSelectionPage: React.FC = () => {
     }
   }, [activeCompany, activeFinancialYear]);
 
-  useEffect(() => {
-    loadBooks();
-  }, [loadBooks]);
+  useEffect(() => { loadBooks(); }, [loadBooks]);
+  useEffect(() => { searchInputRef.current?.focus(); }, []);
 
-  // Focus search input on mount
-  useEffect(() => {
-    searchInputRef.current?.focus();
-  }, []);
-
-  // Filter books on search change
   useEffect(() => {
     const q = search.trim().toLowerCase();
-    const res = books.filter((b) => {
-      return !q || b.bookName.toLowerCase().includes(q) || b.prefix.toLowerCase().includes(q);
-    });
+    const res = books.filter((b) => !q || b.bookName.toLowerCase().includes(q) || b.prefix.toLowerCase().includes(q));
     setFilteredBooks(res);
     setSelectedIndex(0);
   }, [search, books]);
 
-  // Select a book and navigate to Production Receive Entry (Screenshot 2)
   const handleSelectBook = (book: ProductionBook) => {
     sessionStorage.setItem('bms_selected_production_book_id', book.id);
-    sessionStorage.setItem('bms_selected_production_book_prefix', book.prefix);
     sessionStorage.setItem('bms_selected_production_book_name', book.bookName);
-
+    sessionStorage.setItem('bms_selected_production_book_prefix', book.prefix || '');
     navigate(`/manufacturing/production-receive/entry?bookId=${book.id}`);
   };
 
-  // Keyboard navigation: Up/Down arrow keys, Enter to open, F1 to create/edit, Esc to exit
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev < filteredBooks.length - 1 ? prev + 1 : prev));
+        setSelectedIndex((prev) => Math.min(prev + 1, filteredBooks.length - 1));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex((prev) => (prev > 0 ? prev - 1 : 0));
+        setSelectedIndex((prev) => Math.max(prev - 1, 0));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (filteredBooks.length > 0 && filteredBooks[selectedIndex]) {
-          handleSelectBook(filteredBooks[selectedIndex]);
-        }
+        if (filteredBooks[selectedIndex]) handleSelectBook(filteredBooks[selectedIndex]);
       } else if (e.key === 'F1') {
         e.preventDefault();
         navigate('/masters/production-books');
@@ -90,101 +71,69 @@ export const ProductionBookSelectionPage: React.FC = () => {
         navigate('/');
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [filteredBooks, selectedIndex, navigate]);
 
-  // Balance formatting with Cr / Dr
   const formatBalance = (val: string | number) => {
     const n = Number(val);
     if (isNaN(n) || n === 0) return '0.00 Cr';
-    const absVal = Math.abs(n).toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+    const absVal = Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return n >= 0 ? `${absVal} Cr` : `${absVal} Dr`;
   };
 
   return (
     <div className="min-h-screen bg-[#d8e6df] text-slate-800 flex flex-col font-sans select-none overflow-x-hidden">
-      {/* ── Desktop Window Header Bar (Matching Screenshot 1) ────────────────── */}
       <div className="bg-[#3d7a72] text-white px-3 py-1 flex items-center justify-between shadow-xs border-b border-[#2d5c56]">
         <div className="flex items-center space-x-2">
-          <span className="text-xs font-bold tracking-wide">
-            Select Select Production Receive Book
-          </span>
+          <span className="text-xs font-bold tracking-wide">Select Production Receive Book</span>
         </div>
         <div className="flex items-center space-x-1">
-          {/* Minimize */}
-          <button
-            onClick={() => navigate('/')}
-            title="Minimize"
-            className="w-5 h-4 flex items-center justify-center text-xs text-slate-200 hover:bg-[#2d5c56] rounded-xs"
-          >
-            _
-          </button>
-          {/* Maximize */}
-          <button
-            title="Maximize"
-            className="w-5 h-4 flex items-center justify-center text-xs text-slate-200 hover:bg-[#2d5c56] rounded-xs"
-          >
-            □
-          </button>
-          {/* Close */}
-          <button
-            onClick={() => navigate('/')}
-            title="Close"
-            className="w-5 h-4 flex items-center justify-center text-xs text-white bg-[#eb5757] hover:bg-red-600 rounded-xs font-bold"
-          >
-            ✕
+          <button type="button" onClick={() => navigate('/')} className="p-1 hover:bg-[#2d5c56] rounded-xs transition-colors" title="Close / Exit">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           </button>
         </div>
       </div>
 
-      {/* ── Central Modal Container (Matching Screenshot 1) ──────────────────── */}
-      <div className="flex-1 flex flex-col items-center justify-start pt-6 px-4">
-        <div className="w-full max-w-2xl bg-[#d8e6df]">
-          {/* Search Box Prominently Displayed */}
-          <div className="flex flex-col items-center mb-2">
-            <span className="text-sm font-semibold text-slate-700 mb-1">
-              Type to search books...
-            </span>
+      <div className="flex-1 flex flex-col items-center pt-16 px-4">
+        <div className="w-full max-w-2xl">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="text-xs font-bold text-slate-800 tracking-wide">
+              Please Select Production Receive Book
+              {activeFinancialYear && (
+                <span className="ml-2 font-normal text-slate-600">(FY: {activeFinancialYear.yearName})</span>
+              )}
+            </div>
+            <button
+              onClick={() => navigate('/masters/production-books')}
+              className="px-3 py-1.5 bg-[#3d7a72] text-white rounded text-xs font-semibold hover:bg-[#2d5c56]"
+            >
+              + New Book
+            </button>
+          </div>
+
+          <div className="mb-3">
             <input
               ref={searchInputRef}
-              type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by book name or prefix..."
-              className="w-72 px-3 py-1 text-xs border border-[#789d93] bg-white rounded-xs focus:outline-none focus:ring-1 focus:ring-[#3d7a72] text-center font-medium shadow-2xs"
+              placeholder="Search by prefix or book name..."
+              className="w-full max-w-sm px-3 py-1.5 border border-slate-300 text-xs bg-white focus:outline-none focus:border-[#3d7a72]"
             />
           </div>
 
-          {/* Table Container */}
-          <div className="border border-[#789d93] bg-white shadow-sm">
-            {/* Table Header */}
-            <div className="grid grid-cols-12 bg-[#c9ded6] text-[#1e3f38] text-xs font-bold border-b border-[#789d93]">
-              <div className="col-span-2 px-3 py-1.5 border-r border-[#789d93]">
-                PREFIX
-              </div>
-              <div className="col-span-7 px-3 py-1.5 border-r border-[#789d93]">
-                Book Name
-              </div>
-              <div className="col-span-3 px-3 py-1.5 text-right">
-                Balance
-              </div>
+          <div className="border border-slate-400 bg-white shadow-sm">
+            <div className="grid grid-cols-12 bg-[#d2e2d8] border-b border-slate-400 text-xs font-bold text-slate-800">
+              <div className="col-span-2 px-3 py-1.5 border-r border-slate-300">Prefix</div>
+              <div className="col-span-7 px-3 py-1.5 border-r border-slate-300">Production Book Name</div>
+              <div className="col-span-3 px-3 py-1.5 text-right">Balance</div>
             </div>
 
-            {/* Table Rows Body */}
-            <div className="min-h-[280px] max-h-[380px] overflow-y-auto divide-y divide-[#e2ede8]">
+            <div className="max-h-[45vh] overflow-y-auto divide-y divide-[#e2ede8]">
               {isLoading ? (
-                <div className="py-12 text-center text-xs text-slate-500">
-                  Loading production books...
-                </div>
+                <div className="py-12 text-center text-xs text-slate-500">Loading production books...</div>
               ) : error ? (
-                <div className="py-12 text-center text-xs text-red-600 px-4">
-                  {error}
-                </div>
+                <div className="py-12 text-center text-xs text-red-600 px-4">{error}</div>
               ) : filteredBooks.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500 space-y-2">
                   <p>No production books found matching criteria.</p>
@@ -201,26 +150,13 @@ export const ProductionBookSelectionPage: React.FC = () => {
                   return (
                     <div
                       key={b.id}
-                      onClick={() => {
-                        setSelectedIndex(idx);
-                        handleSelectBook(b);
-                      }}
+                      onClick={() => { setSelectedIndex(idx); handleSelectBook(b); }}
                       onMouseEnter={() => setSelectedIndex(idx)}
-                      className={`grid grid-cols-12 text-xs cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-[#f3e4e7] text-[#88192a] font-bold'
-                          : 'bg-white hover:bg-[#faf4f5] text-slate-800'
-                      }`}
+                      className={`grid grid-cols-12 text-xs cursor-pointer transition-colors ${isSelected ? 'bg-[#f3e4e7] text-[#88192a] font-bold' : 'bg-white hover:bg-[#faf4f5] text-slate-800'}`}
                     >
-                      <div className="col-span-2 px-3 py-1.5 border-r border-[#e2ede8] font-mono">
-                        {b.prefix || ''}
-                      </div>
-                      <div className="col-span-7 px-3 py-1.5 border-r border-[#e2ede8] uppercase tracking-wide">
-                        {b.bookName}
-                      </div>
-                      <div className="col-span-3 px-3 py-1.5 text-right font-mono">
-                        {formatBalance(b.openingBalance)}
-                      </div>
+                      <div className="col-span-2 px-3 py-1.5 border-r border-[#e2ede8] font-mono">{b.prefix || ''}</div>
+                      <div className="col-span-7 px-3 py-1.5 border-r border-[#e2ede8] uppercase tracking-wide">{b.bookName}</div>
+                      <div className="col-span-3 px-3 py-1.5 text-right font-mono">{formatBalance((b as any).balance ?? b.openingBalance)}</div>
                     </div>
                   );
                 })
@@ -228,27 +164,18 @@ export const ProductionBookSelectionPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Hint Strip */}
           <div className="mt-2 flex justify-between items-center text-[11px] text-slate-600 px-1">
-            <span>Press <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">↑</kbd> <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">↓</kbd> to move, <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">Enter</kbd> to select</span>
-            <button
-              onClick={() => navigate('/masters/production-books')}
-              className="text-xs font-bold text-slate-800 hover:text-blue-700 transition-colors cursor-pointer"
-            >
+            <span>Press <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">?</kbd> <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">?</kbd> to move, <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">Enter</kbd> to select, <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">F1</kbd> to create, <kbd className="px-1 py-0.5 bg-white border border-slate-300 rounded text-[10px] font-mono font-bold">Esc</kbd> to exit</span>
+            <button onClick={() => navigate('/masters/production-books')} className="text-xs font-bold text-slate-800 hover:text-blue-700 transition-colors cursor-pointer">
               F1 - Create/Edit Book
             </button>
           </div>
         </div>
       </div>
 
-      {/* ── Bottom Right Shortcut (Matching Screenshot 1) ────────────────────── */}
-      <div className="p-4 flex justify-end">
-        <button
-          onClick={() => navigate('/masters/production-books')}
-          className="text-xs font-bold text-slate-800 hover:text-blue-800 tracking-wide cursor-pointer"
-        >
-          F1 - Create/Edit Book
-        </button>
+      <div className="p-4 flex justify-between items-center">
+        <button onClick={() => navigate('/masters/production-books')} className="px-3 py-1.5 bg-[#3d7a72] text-white rounded text-xs font-semibold hover:bg-[#2d5c56]">+ New Book</button>
+        <button onClick={() => navigate('/masters/production-books')} className="text-xs font-bold text-slate-800 hover:text-blue-800 tracking-wide cursor-pointer">F1 - Create/Edit Book</button>
       </div>
     </div>
   );

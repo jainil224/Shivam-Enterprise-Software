@@ -29,15 +29,16 @@ const BORDER = '1px solid #000';
 
 // Shared cell styling for the two-column information table
 const cellBase: React.CSSProperties = {
-  padding: '3px 6px',
-  fontSize: '10.5px',
+  padding: '4px 7px',
+  fontSize: '11.5px',
   fontFamily: 'sans-serif',
   color: '#000',
   verticalAlign: 'middle',
   wordBreak: 'break-word',
 };
 
-const labelStyle: React.CSSProperties = { fontWeight: 'bold' };
+const labelStyle: React.CSSProperties = { fontWeight: 400 };
+const valueStyle: React.CSSProperties = { fontWeight: 700 };
 
 const toText = (value: string | number | undefined | null): string =>
   value === undefined || value === null ? '' : String(value).trim();
@@ -81,7 +82,7 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
         }}
       >
         <span style={labelStyle}>{leftLabel} : </span>
-        <span>{leftValue}</span>
+        <span style={valueStyle}>{leftValue}</span>
       </td>
       <td
         style={{
@@ -91,7 +92,7 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
         }}
       >
         <span style={labelStyle}>{rightLabel} : </span>
-        <span>{rightValue}</span>
+        <span style={valueStyle}>{rightValue}</span>
       </td>
     </tr>
   );
@@ -104,6 +105,7 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
+        justifyContent: 'space-between',
         height: '100%',
         minHeight: 0,
         color: '#000',
@@ -122,7 +124,7 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
       >
         <div
           style={{
-            fontSize: '13px',
+            fontSize: '14px',
             fontWeight: 'bold',
             textTransform: 'uppercase',
             letterSpacing: '0.6px',
@@ -132,15 +134,15 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
           {companyName}
         </div>
         {companyPhone && (
-          <div style={{ fontSize: '10px', fontWeight: 'bold', lineHeight: 1.3 }}>
+          <div style={{ fontSize: '10.5px', fontWeight: 'bold', lineHeight: 1.3 }}>
             Phone: {companyPhone}
           </div>
         )}
         {/* Blank spacer row between the phone line and the slip title */}
-        <div aria-hidden="true" style={{ height: '12px' }} />
+        <div aria-hidden="true" style={{ height: '10px' }} />
         <div
           style={{
-            fontSize: '11.5px',
+            fontSize: '12px',
             fontWeight: 'bold',
             textTransform: 'uppercase',
             letterSpacing: '0.8px',
@@ -166,9 +168,10 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
           <tr>
             <td
               colSpan={2}
-              style={{ ...cellBase, borderBottom: BORDER, fontWeight: 'bold', padding: '3px 6px' }}
+              style={{ ...cellBase, borderBottom: BORDER, padding: '3px 6px' }}
             >
-              Quality : {buildQualityText()}
+              <span style={labelStyle}>Quality : </span>
+              <span style={valueStyle}>{buildQualityText()}</span>
             </td>
           </tr>
           {pairRow('Box No', toText(slip.cartonNumber), 'Cheese', toText(slip.cops), false)}
@@ -183,8 +186,8 @@ const PackingSlipCard: React.FC<{ slip: PackingSlipData }> = ({ slip }) => {
         style={{
           borderTop: BORDER,
           textAlign: 'center',
-          padding: '3px 4px',
-          fontSize: '9.5px',
+          padding: '3.5px 4px',
+          fontSize: '10px',
           fontWeight: 'bold',
           fontFamily: 'sans-serif',
           color: '#000',
@@ -243,7 +246,7 @@ export const PackingSlipTemplate: React.FC<PackingSlipTemplateProps> = ({
       <style>{`
         @page {
           size: ${landscape ? 'A4 landscape' : 'A4 portrait'};
-          margin: 5mm;
+          margin: 3mm;
         }
 
         @media print {
@@ -260,6 +263,11 @@ export const PackingSlipTemplate: React.FC<PackingSlipTemplateProps> = ({
           }
 
           .packing-slip-page {
+            width: ${landscape ? '290mm' : '204mm'} !important;
+            height: ${landscape ? '204mm' : '290mm'} !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            gap: 2mm !important;
             page-break-after: always;
             break-after: page;
             break-inside: avoid;
@@ -278,8 +286,8 @@ export const PackingSlipTemplate: React.FC<PackingSlipTemplateProps> = ({
           key={pi}
           className="packing-slip-page"
           style={{
-            width: landscape ? '277mm' : '190mm',
-            height: landscape ? '190mm' : '277mm',
+            width: landscape ? '290mm' : '204mm',
+            height: landscape ? '204mm' : '290mm',
             padding: '0',
             margin: '0 auto 6mm auto',
             boxSizing: 'border-box',
@@ -287,7 +295,7 @@ export const PackingSlipTemplate: React.FC<PackingSlipTemplateProps> = ({
             display: 'grid',
             gridTemplateColumns: `repeat(${pageColumns}, minmax(0, 1fr))`,
             gridTemplateRows: `repeat(${pageRows}, minmax(0, 1fr))`,
-            gap: '3mm',
+            gap: '2mm',
           }}
         >
           {page.map((slip, si) =>

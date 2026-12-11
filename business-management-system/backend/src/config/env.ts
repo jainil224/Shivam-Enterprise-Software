@@ -28,10 +28,19 @@ const resolvedGstinProvider: GstinProviderName = requestedProvider
     ? 'gstinapi'
     : 'none';
 
+const parseCsv = (value: string | undefined): string[] =>
+  (value || '')
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
 export const config = {
   port: parseInt(process.env.PORT || '5000', 10),
+  host: (process.env.HOST || '').trim(),
   nodeEnv: process.env.NODE_ENV || 'development',
-  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  frontendUrl: (process.env.FRONTEND_URL || 'http://localhost:5173').trim().replace(/\/+$/, ''),
+  corsOrigins: parseCsv(process.env.CORS_ORIGINS),
+  allowVercelPreviews: (process.env.ALLOW_VERCEL_PREVIEWS || '').trim().toLowerCase() === 'true',
   databaseUrl: process.env.DATABASE_URL || '',
   isProduction: process.env.NODE_ENV === 'production',
   gstin: {
