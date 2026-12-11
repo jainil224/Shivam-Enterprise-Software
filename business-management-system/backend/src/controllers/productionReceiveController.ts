@@ -1,6 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { ProductionReceiveService } from '../services/productionReceiveService.js';
 import { getCompanyId, getFinancialYearId } from './masterController.js';
+import {
+  extractChallanFromImage,
+  extractChallanFromText,
+  isGeminiConfigured,
+} from '../services/challanImageExtractService.js';
 
 const service = new ProductionReceiveService();
 
@@ -203,3 +208,34 @@ export const listProductionReceives = async (req: Request, res: Response, next: 
   }
 };
 
+export const extractProductionReceiveImage = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { imageBase64, mimeType, rawText } = req.body || {};
+
+    // Text fallback works even when GEMINI key is missing.
+    if (typeof rawText === 'string' && rawText.trim()) {
+      const data = extractChallanFromText(rawText);
+      return res.status(200).json({ success: true, data });
+    }
+
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: {
+          message: isGeminiConfigured()
+            ? 'Please upload a challan image or paste text for fallback parsing.'
+            : 'GEMINI_API_KEY is missing. Add it to backend/.env, or paste challan text in the import modal to use fallback parsing.',
+        },
+      });
+    }
+
+    const data = await extractChallanFromImage({
+      imageBase64,
+      mimeType: typeof mimeType === 'string' ? mimeType : undefined,
+    });
+
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};

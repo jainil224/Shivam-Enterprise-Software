@@ -2052,6 +2052,38 @@ export const getNextDeliveryChallanNumber = async (deliveryChallanBookId: string
   return response.data.data as { nextChallanNumber: string };
 };
 
+export interface ChallanExtractionRow {
+  sr: number;
+  cartonNumber: string;
+  rawGross: string;
+  grossWeight: number;
+  confidence?: 'high' | 'medium' | 'low';
+  uncertainReason?: string | null;
+  hasSequenceWarning?: boolean;
+  expectedCartonNumber?: string;
+  warningMessage?: string;
+}
+
+export interface ChallanExtractionResponse {
+  rows: ChallanExtractionRow[];
+  detectedDate?: string | null;
+  notes?: string | null;
+  source?: 'gemini' | 'text-fallback';
+}
+
+export const extractProductionReceiveChallanImage = async (payload: {
+  imageBase64?: string;
+  mimeType?: string;
+  rawText?: string;
+}): Promise<ChallanExtractionResponse> => {
+  const response = await apiClient.post(
+    '/manufacturing/production-receive/extract-image',
+    payload,
+    { timeout: 180000 } // vision extraction + model fallback can exceed global 8s
+  );
+  return response.data.data;
+};
+
 export const getSourceProductionReceiveForDelivery = async (productionBookId: string, challanNumber: string) => {
   const response = await apiClient.get('/manufacturing/delivery-challan/source-production-receive', { params: { productionBookId, challanNumber } });
   return response.data.data;

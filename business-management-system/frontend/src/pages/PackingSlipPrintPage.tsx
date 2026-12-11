@@ -18,8 +18,8 @@ const resolvePrintCompanyName = (storedName?: string): string => {
   return name;
 };
 
-const A4_PORTRAIT_WIDTH_PX = (190 / 25.4) * 96;
-const A4_LANDSCAPE_WIDTH_PX = (277 / 25.4) * 96;
+const A4_PORTRAIT_WIDTH_PX = (204 / 25.4) * 96;
+const A4_LANDSCAPE_WIDTH_PX = (290 / 25.4) * 96;
 
 export const PackingSlipPrintPage: React.FC = () => {
   const navigate = useNavigate();
@@ -247,6 +247,27 @@ export const PackingSlipPrintPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#eaf1ed] packing-slip-print-shell">
+      <style>{`
+        @media print {
+          .packing-slip-print-shell {
+            background: #fff !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            min-height: 0 !important;
+          }
+          .packing-slip-print-preview {
+            padding: 0 !important;
+            margin: 0 !important;
+            overflow: visible !important;
+            background: #fff !important;
+            transform: none !important;
+          }
+          .packing-slip-preview-scaler {
+            zoom: 1 !important;
+            transform: none !important;
+          }
+        }
+      `}</style>
       {/* ── Screen-only Toolbar (hidden during print) ────────────────────────── */}
       <div className="print:hidden packing-slip-print-toolbar bg-[#2c5f57] text-white px-4 py-2.5 flex items-center justify-between shadow-md border-b border-[#1f4842] flex-wrap gap-2">
         <div className="flex items-center space-x-3 flex-wrap">

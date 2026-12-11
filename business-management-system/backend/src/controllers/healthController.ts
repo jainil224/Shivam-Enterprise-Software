@@ -5,10 +5,6 @@ import { config } from '../config/env.js';
 export const getHealth = (_req: Request, res: Response) => {
   res.status(200).json({
     status: 'ok',
-    application: 'Business Management System (BMS)',
-    version: '1.0.0',
-    environment: config.nodeEnv,
-    uptime: process.uptime(),
     timestamp: new Date().toISOString(),
   });
 };
